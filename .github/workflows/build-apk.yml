@@ -1,0 +1,60 @@
+name: Build APK from ZIP
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::No ZIP file found in the repository root"
+            exit 1
+          fi
+          echo "Using $ZIP"
+          unzip -q -o "$ZIP" -d unpacked
+          SETTINGS=$(find unpacked -name 'settings.gradle*' -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::settings.gradle not found inside the ZIP"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build-log.txt"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/JellyCut.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: JellyCut-apk
+          path: JellyCut.apk
+
+      - name: Upload log if build failed
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-log
+          path: build-log.txt
+          if-no-files-found: ignore
